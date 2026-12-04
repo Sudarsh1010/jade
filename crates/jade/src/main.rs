@@ -1,3 +1,4 @@
+mod workspace;
 use std::path::PathBuf;
 
 use gpui_kit::{
@@ -8,11 +9,14 @@ use gpui_kit::{
     *,
 };
 
-actions!(mainLayout, [OpenProject]);
+use crate::workspace::Workspace;
+
+actions!(mainLayout, [OpenProject, OpenWindow]);
 
 struct MainLayout {
     path: Option<PathBuf>,
     focus_handle: FocusHandle,
+    workspace: Workspace,
 }
 
 fn init_keybinds(cx: &mut App) {
@@ -25,6 +29,8 @@ fn init_keybinds(cx: &mut App) {
         OpenProject,
         None,
     )]);
+
+    cx.bind_keys([KeyBinding::new("ctrl-b c", OpenWindow, None)]);
 }
 
 impl MainLayout {
@@ -34,6 +40,7 @@ impl MainLayout {
         MainLayout {
             path: None,
             focus_handle,
+            workspace: Workspace::new(),
         }
     }
 
@@ -76,6 +83,12 @@ impl MainLayout {
         })
         .detach();
     }
+
+    fn on_open_window(&mut self, _: &OpenWindow, _: &mut Window, cx: &mut Context<Self>) {
+        self.workspace
+            .create_window(format!("Window {}", self.workspace.windows.len() + 1));
+        cx.notify();
+    }
 }
 
 impl Render for MainLayout {
@@ -88,6 +101,7 @@ impl Render for MainLayout {
         div()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_open_project))
+            .on_action(cx.listener(Self::on_open_window))
             .flex()
             .flex_col()
             .size_full()
@@ -95,6 +109,7 @@ impl Render for MainLayout {
             .justify_center()
             .gap_2()
             .child(Label::new(path))
+            .child(Label::new(self.workspace.active_window_title()))
             .child(
                 Button::new("hello")
                     .primary()
@@ -119,4 +134,36 @@ fn main() {
         })
         .expect("failed to open window");
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MainLayout, init_keybinds};
+    use gpui_kit::{AppContext, TestAppContext, WindowOptions, init, open_window};
+
+    #[gpui_kit::test]
+    fn ctrl_b_c_keeps_one_desktop_window(cx: &mut TestAppContext) {
+        let (window_handle, layout) = cx.update(|app| {
+            init(app);
+            init_keybinds(app);
+            open_window(WindowOptions::default(), app, |window, cx| {
+                cx.new(|cx| MainLayout::new(window, cx))
+            })
+            .expect("failed to open initial test window")
+        });
+
+        cx.update_window(window_handle, |_, window, app| window.draw(app).clear(app))
+            .expect("draw initial test window");
+
+        assert_eq!(cx.windows().len(), 1);
+
+        cx.simulate_keystrokes(window_handle, "ctrl-b");
+        assert_eq!(cx.windows().len(), 1);
+
+        cx.simulate_keystrokes(window_handle, "c");
+        assert_eq!(cx.windows().len(), 1);
+        cx.read(|app| {
+            assert_eq!(layout.read(app).workspace.active_window_title(), "Window 2");
+        });
+    }
 }
